@@ -980,7 +980,10 @@ test('过期数据清理删除会话、上传会话和孤儿 .part 文件', asyn
   db.prepare("INSERT INTO upload_sessions(id, user_id, original_name, mime_type, total_size, temp_name, received_size, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run('expired-upload', userId, 'old.bin', 'application/octet-stream', 1, '.upload-expired.part', 0, now - 1000);
   writeFileSync(join(process.env.UPLOAD_DIR, '.upload-expired.part'), Buffer.alloc(0), { flag: 'wx' });
-  db.prepare('INSERT INTO login_attempts(ip_address, username, success, created_at) VALUES (?, ?, ?, ?)').run('10.0.0.99', 'ghost', 0, now - 8 * 24 * 3600_000);
+  // login_attempts.created_at 生产值是 SQLite TEXT "YYYY-MM-DD HH:MM:SS"（CURRENT_TIMESTAMP），
+  // 测试必须插入同格式的时间戳，否则测不到真实生产行为。
+  db.prepare("INSERT INTO login_attempts(ip_address, username, success, created_at) VALUES (?, ?, ?, datetime('now', '-8 days'))").run('10.0.0.99', 'ghost', 0);
+  db.prepare('INSERT INTO login_attempts(ip_address, username, success) VALUES (?, ?, ?)').run('10.0.0.98', 'fresh', 0);
   db.prepare('INSERT INTO sessions(token, user_id, expires_at) VALUES (?, ?, ?)').run('expired-session', userId, now - 1000);
 
   cleanupExpiredData();
@@ -989,6 +992,7 @@ test('过期数据清理删除会话、上传会话和孤儿 .part 文件', asyn
   assert.equal(existsSync(join(process.env.UPLOAD_DIR, '.upload-expired.part')), false);
   assert.equal(existsSync(orphan), false);
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM login_attempts WHERE ip_address = '10.0.0.99'").get().count, 0);
+  assert.equal(db.prepare("SELECT COUNT(*) AS count FROM login_attempts WHERE ip_address = '10.0.0.98'").get().count, 1, '7 天内的登录记录不应被清理');
   assert.equal(db.prepare("SELECT COUNT(*) AS count FROM sessions WHERE token = 'expired-session'").get().count, 0);
 });
 

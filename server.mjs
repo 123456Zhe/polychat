@@ -139,7 +139,9 @@ export function cleanupExpiredData() {
   const now = Date.now();
   try {
     db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(now);
-    db.prepare('DELETE FROM login_attempts WHERE created_at <= ?').run(now - 7 * 24 * 3600_000);
+    // login_attempts.created_at 是 SQLite CURRENT_TIMESTAMP 文本；用数字 epoch 比较
+    // 永远匹配不到任何行，表会无限增长。用 SQLite datetime() 保持同格式。
+    db.prepare("DELETE FROM login_attempts WHERE created_at <= datetime('now', '-7 days')").run();
     const expiredUploads = db.prepare('SELECT temp_name FROM upload_sessions WHERE expires_at <= ?').all(now);
     for (const row of expiredUploads) {
       try { unlinkSync(join(UPLOAD_DIR, row.temp_name)); } catch { /* already gone */ }
