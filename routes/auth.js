@@ -1,4 +1,4 @@
-import { LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW, REGISTER_RATE_MAX, REGISTER_RATE_WINDOW, USERNAME_RE, checkPassword, cookie, createSession, getClientIp, getLoginAttempts, hashPassword, isFingerprintBanned, isIpBanned, logAudit, recordLoginAttempt, requireUser, tokenOf } from '../lib/auth.js';
+import { LOGIN_RATE_LIMIT_MAX, LOGIN_RATE_LIMIT_WINDOW, REGISTER_RATE_MAX, REGISTER_RATE_WINDOW, USERNAME_RE, checkPassword, cookie, createSession, getClientIp, getLoginAttempts, getRecentRegistrations, hashPassword, isFingerprintBanned, isIpBanned, logAudit, recordLoginAttempt, requireUser, tokenOf } from '../lib/auth.js';
 import { AVATAR_DIR, MAX_AVATAR_SIZE, UPLOAD_DIR } from '../lib/config.js';
 import { db } from '../lib/db.js';
 import { json, readBody } from '../lib/http.js';
@@ -18,11 +18,15 @@ export async function handleAuthRoutes(req, res, url, registry) {
     if (!USERNAME_RE.test(name)) return (json(res, 400, { error: '用户名需为 2–24 位字母、数字、下划线或连字符' }), true);
     if (String(password).length < 8 || String(password).length > 128) return (json(res, 400, { error: '密码需为 8–128 位' }), true);
     if (process.env.NODE_ENV !== 'test') {
-      const regSince = new Date(Date.now() - REGISTER_RATE_WINDOW).toISOString();
-      const recentRegs = db.prepare('SELECT COUNT(*) AS count FROM registration_attempts WHERE ip_address = ? AND created_at > ?').get(ip, regSince).count;
+      // 与 getLoginAttempts 同理：created_at 是 SQLite CURRENT_TIMESTAMP 文本，
+      // 边界值也必须用 SQLite datetime()，否则 toISOString() 比较恒为假。
+      const recentRegs = getRecentRegistrations(ip);
       if (recentRegs >= REGISTER_RATE_MAX) {
         db.prepare('INSERT OR REPLACE INTO banned_ips(ip_address, banned_until, reason) VALUES (?, NULL, ?)').run(ip, '自动封禁：注册频率过高');
-        logAudit(0, 'auto_ban_ip', null, `IP ${ip} 因 ${REGISTER_RATE_WINDOW / 60000} 分钟内注册 ${recentRegs + 1} 个账号被自动封禁`);
+        // audit_logs.admin_id 有 NOT NULL 外键，不能用 0（会 FOREIGN KEY 失败 → 500）。
+        // 系统自动操作记在最早的管理员名下；尚无管理员（首个账号注册前）则跳过审计。
+        const systemAdmin = db.prepare('SELECT id FROM users WHERE is_admin = 1 ORDER BY id LIMIT 1').get();
+        if (systemAdmin) logAudit(systemAdmin.id, 'auto_ban_ip', null, `IP ${ip} 因 ${REGISTER_RATE_WINDOW / 60000} 分钟内注册 ${recentRegs + 1} 个账号被自动封禁`);
         return (json(res, 429, { error: '注册过于频繁，该 IP 已被封禁' }), true);
       }
     }
