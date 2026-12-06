@@ -19,7 +19,7 @@
   },
   "dependencies": {
     "adm-zip": "^0.6.1",
-    "dompurify": "^3.4.17",
+    "dompurify": "^3.5.0",
     "katex": "0.18.2",
     "marked": "^15.0.12",
     "proxy-agent": "^8.0.3",
