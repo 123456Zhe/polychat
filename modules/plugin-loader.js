@@ -21,7 +21,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSy
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import AdmZip from 'adm-zip';
+import { assertValidPluginName, downloadPluginArchive, safeExtractZip } from './plugin-safety.js';
 
 import backupPlugin from '../plugins/polychat-plugin-backup/index.js';
 import healthPlugin from '../plugins/polychat-plugin-health/index.js';
@@ -218,12 +218,13 @@ function findPluginPackage(root) {
 async function installPluginPackage(ctx, registry, { zipPath, installMethod }) {
   const extractDir = mkdtempSync(join(tmpdir(), 'polychat-plugin-'));
   try {
-    new AdmZip(zipPath).extractAllTo(extractDir, true);
+    safeExtractZip(zipPath, extractDir);
     const pkgDir = findPluginPackage(extractDir);
     if (!pkgDir) throw new Error('压缩包中未找到 polychat-plugin-* 插件（需要 package.json 的 name 以 polychat-plugin- 开头）');
     const pkgName = String(JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8')).name || '');
     const name = pkgName.startsWith(PLUGIN_PREFIX) ? pkgName.slice(PLUGIN_PREFIX.length) : pkgName;
-    if (!name || registry.listPlugins().some(p => p.name === name)) throw new Error(`插件 ${name} 已存在`);
+    assertValidPluginName(name);
+    if ( registry.listPlugins().some(p => p.name === name)) throw new Error(`插件 ${name} 已存在`);
     const targetDir = join(pluginDir(ctx), `${PLUGIN_PREFIX}${name}`);
     if (existsSync(targetDir)) throw new Error(`插件目录 ${targetDir} 已存在`);
     mkdirSync(pluginDir(ctx), { recursive: true });
@@ -231,6 +232,10 @@ async function installPluginPackage(ctx, registry, { zipPath, installMethod }) {
 
     const mod = await import(pathToFileURL(join(targetDir, 'index.js')).href);
     const meta = normalizePlugin(mod?.default || mod);
+    if (meta.name !== name) {
+      try { rmSync(targetDir, { recursive: true, force: true }); } catch { /* ignore */ }
+      throw new Error(`插件模块名 ${meta.name} 与包名 ${name} 不一致`);
+    }
     const config = loadConfig(ctx);
     const result = install(meta, ctx, registry, config, disabledSet(), 'external', targetDir, installMethod);
     saveConfig(config);
@@ -266,10 +271,9 @@ export function installPluginFromUrl(ctx, registry, { url, download_url } = {}) 
     if (!raw) throw new Error('缺少插件地址');
     if (!/^https?:\/\//i.test(raw)) throw new Error('插件地址必须是 http(s) URL');
     const target = await resolveDownloadUrl(raw);
-    const res = await fetch(target, { redirect: 'follow', signal: AbortSignal.timeout(90_000) });
-    if (!res.ok) throw new Error(`下载失败：HTTP ${res.status}`);
     const zipPath = join(tmpdir(), `polychat-plugin-${Date.now()}.zip`);
-    writeFileSync(zipPath, Buffer.from(await res.arrayBuffer()));
+    // 流式下载 + 大小上限 + 逐跳/解析后拒绝内网地址（#28）
+    await downloadPluginArchive(target, zipPath, { timeoutMs: 90_000 });
     return installPluginPackage(ctx, registry, { zipPath, installMethod: 'url' });
   });
 }
@@ -286,6 +290,7 @@ export function installPluginFromUpload(ctx, registry, bytes, { filename = '' } 
 
 export function uninstallPlugin(ctx, registry, name, { delete_config = false } = {}) {
   return withManagementLock(async () => {
+    assertValidPluginName(name);
     const plugin = installed.get(name);
     const record = registry.listPlugins().find(p => p.name === name);
     if (!plugin && !record) throw new Error(`插件 ${name} 不存在`);
@@ -319,6 +324,7 @@ export function uninstallPlugin(ctx, registry, name, { delete_config = false } =
 
 export function setPluginEnabled(ctx, registry, name, enabled) {
   return withManagementLock(async () => {
+    assertValidPluginName(name);
     const config = loadConfig(ctx);
     const entry = config.data.plugins[name];
     if (!entry) throw new Error(`插件 ${name} 未配置`);

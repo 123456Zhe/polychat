@@ -88,6 +88,11 @@ PolyChat 是一个带持久化账号的轻量聊天室，同时提供 Web、Flet
 | `PLUGINS_DIR` | `plugins` | 外部插件投放/安装目录（`polychat-plugin-*` 命名） |
 | `PLUGINS_CONFIG_PATH` | `data/plugins.json` | 插件配置文件路径（自动生成 + 自动迁移） |
 | `PLUGIN_MARKET_REGISTRY` | 空 | 插件市场自建源 URL（JSON：`[{name,description,repo}]`）；缺省用 GitHub 搜索 `polychat-plugin-*` |
+| `PLUGIN_INSTALL_ALLOW_PRIVATE` | 空（拒绝） | 设为 `1` 时允许从内网/本机地址安装插件（默认拒绝回环、私网、链路本地、云元数据地址，含重定向与 DNS 解析结果） |
+| `PLUGIN_MAX_DOWNLOAD_BYTES` | `52428800` (50 MB) | 从 URL 安装插件的下载大小上限 |
+| `PLUGIN_MAX_UNZIPPED_BYTES` | `209715200` (200 MB) | 插件包解压后总大小上限（防 zip 炸弹） |
+| `PLUGIN_MAX_ENTRY_BYTES` | `52428800` (50 MB) | 插件包内单个文件解压后大小上限 |
+| `PLUGIN_MAX_ZIP_ENTRIES` | `5000` | 插件包条目数上限 |
 
 以下变量由对应插件读取（插件默认启用时行为与旧版一致）：
 
