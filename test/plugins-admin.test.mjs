@@ -17,6 +17,8 @@ const configPath = join(temporary, 'plugins.json');
 process.env.PLUGINS_CONFIG_PATH = configPath;
 const pluginsDir = join(temporary, 'plugins');   // 外部插件安装目录（隔离真实 plugins/）
 process.env.PLUGINS_DIR = pluginsDir;
+// 测试 zip 由本机 127.0.0.1 提供；生产默认拒绝内网地址（#28），这里显式放行。
+process.env.PLUGIN_INSTALL_ALLOW_PRIVATE = '1';
 
 // 造一个待安装的插件 zip：polychat-plugin-demo，注册 GET /api/demo 路由
 const demoZip = new AdmZip();
@@ -117,4 +119,28 @@ test('插件管理端点需要管理员权限', async () => {
   assert.equal((await api('/api/admin/plugins/install', { method: 'POST', headers: auth, body: JSON.stringify({ url: zipUrl }) })).status, 403);
   assert.equal((await api('/api/admin/plugins/market', { headers: auth })).status, 403);
   assert.equal((await api('/api/admin/plugins/health', { method: 'DELETE', headers: auth })).status, 403);
+});
+
+test('默认拒绝从内网/本机地址安装插件（SSRF 防护）', async () => {
+  const previous = process.env.PLUGIN_INSTALL_ALLOW_PRIVATE;
+  delete process.env.PLUGIN_INSTALL_ALLOW_PRIVATE;
+  try {
+    for (const url of [zipUrl, 'http://169.254.169.254/latest/meta-data/', 'http://localhost:1/x.zip']) {
+      const res = await api('/api/admin/plugins/install', { method: 'POST', headers: adminAuth, body: JSON.stringify({ url }) });
+      assert.equal(res.status, 400, url);
+      assert.match((await res.json()).error, /内网|本机/);
+    }
+  } finally {
+    process.env.PLUGIN_INSTALL_ALLOW_PRIVATE = previous;
+  }
+});
+
+test('插件名含非法字符（路径逃逸）被拒', async () => {
+  const evil = new AdmZip();
+  evil.addFile('x/package.json', Buffer.from(JSON.stringify({ name: 'polychat-plugin-../../evil' })));
+  evil.addFile('x/index.js', Buffer.from('export default { name: "../../evil", setup() {} };'));
+  const res = await api('/api/admin/plugins/install/upload?filename=evil.zip', { method: 'POST', headers: { ...adminAuth, 'content-type': 'application/zip' }, body: evil.toBuffer() });
+  assert.equal(res.status, 400);
+  assert.match((await res.json()).error, /插件名非法/);
+  assert.equal(existsSync(join(temporary, 'evil')), false);
 });
